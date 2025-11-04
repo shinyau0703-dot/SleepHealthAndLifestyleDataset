@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>RF Pipeline Monitor（本機 / 方案 B）</title>
+<style>
+  :root{--bg:#0b1020;--card:#151b2e;--muted:#9aa4b2;--text:#e6eefc;--accent:#6ea8fe;--line:#263149;--ok:#74d680}
+  body{margin:0;background:linear-gradient(180deg,#0b1020,#0f1630);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans TC",Arial,sans-serif}
+  .wrap{max-width:980px;margin:40px auto;padding:0 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  h1{margin:0 0 6px;font-size:24px}.note{margin:0 0 18px;color:var(--muted)}
+  .machine{position:relative;margin:16px 0 0;background:#0f1833;border:1px solid var(--line);border-radius:18px;padding:26px 18px 28px;overflow:hidden}
+  .belt{position:relative;height:90px;margin:18px 0;background:repeating-linear-gradient(90deg,#0c1329 0 14px,#121b36 14px 28px);
+    border:1px solid #1f2a49;border-radius:12px;box-shadow:inset 0 6px 20px rgba(0,0,0,.3)}
+  .stations{position:absolute;left:14px;right:14px;top:24px;display:flex;justify-content:space-between;pointer-events:none}
+  .station{width:120px;text-align:center}
+  .head{background:#121a34;border:1px solid #263252;border-radius:16px;padding:8px 10px;box-shadow:0 6px 16px rgba(0,0,0,.25)}
+  .lamp{width:14px;height:14px;border-radius:50%;margin:0 auto 6px;border:2px solid #3a4563;background:#303a55}
+  .lamp.on{background:var(--ok);border-color:#2e6a49;box-shadow:0 0 0 4px rgba(116,214,128,.18)}
+  .label{font-size:13px;color:#cfe0ff}
+  .file{position:absolute;top:62px;left:20px;width:48px;height:60px;border-radius:8px;background:linear-gradient(180deg,#f6f8ff,#c9d8ff);
+        box-shadow:0 6px 18px rgba(0,0,0,.35);transition:transform .6s cubic-bezier(.22,.8,.26,.99)}
+  .file::before{content:"";position:absolute;right:0;top:0;width:18px;height:18px;background:#e8efff;border-bottom:1px solid #b8c8f0;
+                border-left:1px solid #b8c8f0;border-top-right-radius:8px;clip-path:polygon(0 0,100% 0,100% 100%)}
+  .filetag{position:absolute;left:56px;top:62px;font-size:12px;color:#cfe0ff;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .status{margin-top:10px;display:flex;justify-content:space-between;align-items:center}
+  .percent{font-weight:800}
+  .barWrap{height:8px;background:#0e1430;border:1px solid #223059;border-radius:999px;overflow:hidden;margin-top:8px}
+  .bar{height:100%;width:0%;background:linear-gradient(90deg,var(--ok),#9ae6b4)}
+  .outputs{font-family:ui-monospace,Menlo,Consolas,monospace;color:#cfe0ff;font-size:14px}
+  .toasts{position:fixed;top:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:10px}
+  .toast{background:rgba(20,28,52,.95);border:1px solid var(--line);color:var(--text);
+    border-radius:12px;padding:10px 14px;box-shadow:0 10px 20px rgba(0,0,0,.35);
+    opacity:0;transform:translateY(-6px);transition:opacity .25s ease,transform .25s ease}
+  .toast.show{opacity:1;transform:translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>RF Pipeline Monitor（本機 / 方案 B）</h1>
+    <p class="note">在 VS Code（SAS Extension）送出 <code>rf_job.sas</code> 到 Viya；本頁每秒呼叫 <code>/status</code> 顯示進度。</p>
+
+    <div class="machine" id="machine">
+      <div class="stations">
+        <div class="station" data-step="init"><div class="head"><div class="lamp"></div><div class="label">檔案就緒</div></div></div>
+        <div class="station" data-step="import"><div class="head"><div class="lamp"></div><div class="label">資料讀取</div></div></div>
+        <div class="station" data-step="clean"><div class="head"><div class="lamp"></div><div class="label">資料清理</div></div></div>
+        <div class="station" data-step="split"><div class="head"><div class="lamp"></div><div class="label">切分 8/2</div></div></div>
+        <div class="station" data-step="train"><div class="head"><div class="lamp"></div><div class="label">建模 RF</div></div></div>
+        <div class="station" data-step="score"><div class="head"><div class="lamp"></div><div class="label">打分</div></div></div>
+        <div class="station" data-step="done"><div class="head"><div class="lamp"></div><div class="label">完成</div></div></div>
+      </div>
+      <div class="belt"></div>
+      <div class="file" id="fileBox"></div>
+      <div class="filetag" id="fileTag"></div>
+
+      <div class="status">
+        <div id="statusText" class="note">等待中…請執行 rf_job.sas</div>
+        <div id="percent" class="percent">0%</div>
+      </div>
+      <div class="barWrap"><div id="bar" class="bar"></div></div>
+      <div id="outputs" class="outputs"></div>
+      <div id="toasts" class="toasts"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const STEPS = ["init","import","clean","split","train","score","done"];
+  const fileBox = document.getElementById('fileBox');
+  const fileTag = document.getElementById('fileTag');
+  const statusText = document.getElementById('statusText');
+  const percentEl = document.getElementById('percent');
+  const outputsEl = document.getElementById('outputs');
+  const stationEls = Array.from(document.querySelectorAll('.station'));
+  const bar = document.getElementById('bar');
+  const toasts = document.getElementById('toasts');
+
+  const STEP_MSG = {
+    init:"開始：初始化", import:"讀取 CSV 完成", clean:"資料清理與補值完成",
+    split:"資料切分完成（8/2）", train:"隨機森林訓練完成",
+    score:"訓練/測試打分完成", done:"🎉 流程完成"
+  };
+
+  let prevStep=null; const seenSteps=new Set();
+
+  function showToast(text){
+    const el=document.createElement('div'); el.className='toast'; el.textContent=text;
+    toasts.appendChild(el); requestAnimationFrame(()=>el.classList.add('show'));
+    setTimeout(()=>{ el.classList.remove('show'); setTimeout(()=>el.remove(),300); }, 2500);
+  }
+
+  function layoutAndMove(stepId,fileName,pct,outList){
+    const idx=Math.max(0, STEPS.indexOf(stepId));
+    stationEls.forEach((st,i)=>st.querySelector('.lamp').classList.toggle('on', i<=idx));
+    const target=stationEls[Math.min(idx, stationEls.length-1)];
+    const rect=target.getBoundingClientRect();
+    const host=document.getElementById('machine').getBoundingClientRect();
+    const x=(rect.left+rect.width/2)-(host.left+24)-24;
+    fileBox.style.transform=`translateX(${x}px)`;
+
+    const p=Math.max(0,Math.min(100,Number(pct)||0));
+    percentEl.textContent=`${p}%`; bar.style.width=`${p}%`;
+    fileTag.textContent=fileName||'';
+    outputsEl.textContent=(outList&&outList.length)?`產出：${outList.join(', ')}`:'進行中…';
+    statusText.textContent='';
+
+    if(stepId && stepId!==prevStep && !seenSteps.has(stepId)){
+      showToast(STEP_MSG[stepId]||`完成：${stepId}`);
+      seenSteps.add(stepId); prevStep=stepId;
+    }
+  }
+
+  async function fetchStatus(){
+    try{
+      const r=await fetch(`/status?_= ${Date.now()}`, {cache:'no-store'});
+      if(!r.ok){ statusText.textContent=`讀取狀態失敗（HTTP ${r.status}）`; return; }
+      const obj=await r.json();
+      layoutAndMove(obj.step, obj.fileName, obj.percent, obj.outputs||[]);
+    }catch(e){
+      statusText.textContent=`狀態讀取錯誤：${e.message}`;
+    }
+  }
+
+  setInterval(fetchStatus, 1000);
+  window.addEventListener('DOMContentLoaded', ()=> layoutAndMove('init','',0,[]));
+</script>
+</body>
+</html>

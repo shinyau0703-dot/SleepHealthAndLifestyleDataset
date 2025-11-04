@@ -1,0 +1,2 @@
+ts,userid,folderpath,filename,nobs_raw,nobs_clean,n_train,n_test,model_mode,model_action,model_path,accuracy
+2025-10-07T06:49:34+00:00 ,sandy@simentor.com.tw ,/Public/Sandy/sleep_test,sleepdata1.csv,     200,     200,     161,      39,REUSE,TRAIN,/opt/sas/viya/config/var/tmp/compsrv/default/18bd1633-68a1-4584-b7cd-6ca9f4bd40a2/SAS_workB1E400000198_sas-compute-server-d0096e29-e37b-45b4-9b16-b3876025148e-381/tree_score.sas,"
